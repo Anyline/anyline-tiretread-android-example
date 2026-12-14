@@ -84,6 +84,7 @@ import io.anyline.tiretread.sdk.api.AnylineTireTreadScanner
 import io.anyline.tiretread.sdk.api.AnylineTireSidewallScanner
 import io.anyline.tiretread.sdk.api.CompletedOutcome
 import io.anyline.tiretread.sdk.api.FailedOutcome
+import io.anyline.tiretread.sdk.api.TswScanEvent
 import io.anyline.tiretread.sdk.api.TswScanResult
 import io.anyline.tiretread.sdk.api.TswSupportStatus
 import io.anyline.tiretread.sdk.tsw.ui.configs.TswScannerConfig
@@ -158,7 +159,11 @@ class ApiExplorerActivity : ComponentActivity() {
         }
     }
 
-    fun launchSidewallScan(correlationId: String?, onResult: (TswScanResult) -> Unit) {
+    fun launchSidewallScan(
+        correlationId: String?,
+        onEvent: (TswScanEvent) -> Unit,
+        onResult: (TswScanResult) -> Unit,
+    ) {
         // Optional TswScannerConfig. Two things you can set:
         //
         //  • config.texts — override the UI strings shown in the scanner
@@ -178,10 +183,16 @@ class ApiExplorerActivity : ComponentActivity() {
             this.correlationId = correlationId
         }
 
+        // onEvent reports what happens during the scan, on the main thread.
+        // ScannerClosed means the scanner Activity is gone and the camera is
+        // released: the point to start your next step, even one that opens the
+        // camera. The reading still arrives separately in onResult, before or
+        // after ScannerClosed.
         AnylineTireSidewallScanner().scan(
             from = this,
             clientId = BuildConfig.CLOUD_API_CLIENT_ID,
             config = config,
+            onEvent = onEvent,
         ) { result ->
             runOnUiThread { onResult(result) }
         }
@@ -227,7 +238,7 @@ fun ExplorerContent(
     val initError by viewModel.initError
 
     // Config state
-    var appearanceIndex by rememberSaveable { mutableIntStateOf(1) } // Neon
+    var appearanceIndex by rememberSaveable { mutableIntStateOf(0) } // Neon
     var scanSpeedIndex by rememberSaveable { mutableIntStateOf(0) } // Fast
     var unitsIndex by rememberSaveable { mutableIntStateOf(0) } // Metric
     var heatmapStyleIndex by rememberSaveable { mutableIntStateOf(0) } // Colored
@@ -407,6 +418,19 @@ fun ExplorerContent(
             sidewallLoading = true
             activitySidewall?.launchSidewallScan(
                 correlationId = if (includeCorrelationId) correlationId else null,
+                onEvent = { event ->
+                    when (event) {
+                        // A scan that fails right after the camera starts can deliver its
+                        // result first; don't overwrite it
+                        is TswScanEvent.CameraStarted ->
+                            if (sidewallLoading) sidewallStatus = "Camera started"
+                        // The reading may already be here; only show the wait if it isn't
+                        is TswScanEvent.ScannerClosed ->
+                            if (sidewallLoading) sidewallStatus = "Scanner closed, waiting for the reading…"
+                        // Newer SDK versions can add events
+                        else -> Unit
+                    }
+                },
             ) { result ->
                 sidewallLoading = false
                 when (result) {
@@ -521,7 +545,7 @@ fun ExplorerContent(
         status = { if (isInitialized) StatusChip("Ready", Success) else MutedChip("Needs setup") },
     ) {
         SubHead("Scan configuration")
-        SegmentedRow("Appearance", listOf("Classic", "Neon"), appearanceIndex) { appearanceIndex = it }
+        SegmentedRow("Appearance", APPEARANCES, appearanceIndex.coerceIn(APPEARANCES.indices)) { appearanceIndex = it }
         SegmentedRow("Scan Speed", listOf("Fast", "Slow"), scanSpeedIndex) { scanSpeedIndex = it }
         SegmentedRow("Units", listOf("Metric", "Imperial"), unitsIndex) { unitsIndex = it }
         SegmentedRow("Heatmap", listOf("Colored", "Grayscale"), heatmapStyleIndex) { heatmapStyleIndex = it }
@@ -1095,6 +1119,11 @@ private fun formatShoulderWear(shoulderWear: ShoulderWear?): String = when (shou
     null -> "No estimate"
 }
 
+// The appearances offered in the scan configuration. Classic is deprecated and
+// no longer offered; add new appearances here. The selected index is saved
+// across restarts, so reads clamp it to this list.
+private val APPEARANCES = listOf("Neon")
+
 private fun buildConfigJson(
     appearanceIndex: Int,
     scanSpeedIndex: Int,
@@ -1132,7 +1161,7 @@ private fun buildConfigJson(
 
     val uiConfig = JSONObject()
     uiConfig.put("measurementSystem", if (unitsIndex == 0) "Metric" else "Imperial")
-    uiConfig.put("appearance", arrayOf("Classic", "Neon")[appearanceIndex])
+    uiConfig.put("appearance", APPEARANCES.getOrElse(appearanceIndex) { APPEARANCES.first() })
     uiConfig.put("scanSpeed", if (scanSpeedIndex == 0) "Fast" else "Slow")
 
     if (useTireWidthPresets) {

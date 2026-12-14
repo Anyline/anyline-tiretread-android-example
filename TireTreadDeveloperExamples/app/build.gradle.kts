@@ -6,8 +6,8 @@ plugins {
 }
 
 ext.apply {
-    set("versionMajor", 16)
-    set("versionMinor", 2)
+    set("versionMajor", 17)
+    set("versionMinor", 0)
     set("versionPatch", 0)
     set("buildNumber", System.getenv("BUILD_NUMBER"))
 }
@@ -87,15 +87,6 @@ dependencies {
     implementation(libs.androidx.material3)
 
     implementation(libs.androidx.appcompat)
-
-    // Coil
-    implementation(libs.coil.compose.core)
-    implementation(libs.coil.compose)
-    implementation(libs.coil)
-    implementation(libs.coil.network.ktor)
-
-    // Ktor
-    implementation(libs.ktor.client.android)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
